@@ -26,7 +26,7 @@ jobs:
           channel: stable
       - run: flutter pub get
       - run: flutter test
-      - run: flutter build web --release --base-href /openingclosedinformation/ --use-local-canvas-kit
+      - run: flutter build web --release --base-href /openingclosedinformation/ --no-web-resources-cdn
       - uses: actions/upload-pages-artifact@v3
         with:
           path: build/web
