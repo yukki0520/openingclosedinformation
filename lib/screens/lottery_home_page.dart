@@ -3,6 +3,9 @@ import 'package:flutter/services.dart';
 
 import '../data/lottery_result_repository.dart';
 import '../models/lottery_result.dart';
+import '../models/saved_lottery_record.dart';
+
+enum _PageMode { editor, display, history }
 
 class LotteryHomePage extends StatefulWidget {
   const LotteryHomePage({required this.repository, super.key});
@@ -14,69 +17,99 @@ class LotteryHomePage extends StatefulWidget {
 }
 
 class _LotteryHomePageState extends State<LotteryHomePage> {
-  late Stream<LotteryResult> _resultStream;
-  bool? _displayMode;
+  late Stream<LotteryRepositoryState> _stateStream;
+  _PageMode? _pageMode;
 
   @override
   void initState() {
     super.initState();
-    _resultStream = widget.repository.watchResult();
+    _stateStream = widget.repository.watchState();
   }
 
   @override
   void didUpdateWidget(covariant LotteryHomePage oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.repository != widget.repository) {
-      _resultStream = widget.repository.watchResult();
+      _stateStream = widget.repository.watchState();
     }
   }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _displayMode ??= MediaQuery.sizeOf(context).width >= 700;
+    _pageMode ??= MediaQuery.sizeOf(context).width >= 700
+        ? _PageMode.display
+        : _PageMode.editor;
   }
 
   @override
   Widget build(BuildContext context) {
-    final displayMode = _displayMode ?? false;
+    final pageMode = _pageMode ?? _PageMode.editor;
     return Scaffold(
       appBar: AppBar(
         title: const Text('宝くじ 当せん番号'),
         actions: [
-          TextButton.icon(
-            onPressed: () => setState(() => _displayMode = !displayMode),
-            icon: Icon(displayMode ? Icons.edit_outlined : Icons.tv_outlined),
-            label: Text(displayMode ? '編集' : '表示'),
+          if (pageMode == _PageMode.history)
+            TextButton.icon(
+              onPressed: () => setState(() => _pageMode = _PageMode.editor),
+              icon: const Icon(Icons.arrow_back),
+              label: const Text('戻る'),
+            )
+          else
+            TextButton.icon(
+              onPressed: () => setState(
+                () => _pageMode = pageMode == _PageMode.display
+                    ? _PageMode.editor
+                    : _PageMode.display,
+              ),
+              icon: Icon(
+                pageMode == _PageMode.display
+                    ? Icons.edit_outlined
+                    : Icons.tv_outlined,
+              ),
+              label: Text(pageMode == _PageMode.display ? '編集' : '表示'),
+            ),
+          IconButton(
+            tooltip: '保存履歴',
+            onPressed: () => setState(() => _pageMode = _PageMode.history),
+            icon: const Icon(Icons.history),
           ),
           const SizedBox(width: 8),
         ],
       ),
-      body: StreamBuilder<LotteryResult>(
-        stream: _resultStream,
+      body: StreamBuilder<LotteryRepositoryState>(
+        stream: _stateStream,
         builder: (context, snapshot) {
           if (snapshot.hasError) {
             return Center(
               child: Padding(
                 padding: const EdgeInsets.all(24),
-                child: Text('当せん番号を読み込めませんでした: ${snapshot.error}'),
+                child: Text('保存データを読み込めませんでした: ${snapshot.error}'),
               ),
             );
           }
           if (!snapshot.hasData) {
             return const Center(child: CircularProgressIndicator());
           }
-          final result = snapshot.data!;
+
+          final state = snapshot.data!;
           return Column(
             children: [
               _SyncNotice(isLocalPreview: widget.repository.isLocalPreview),
               Expanded(
-                child: displayMode
-                    ? _LotteryDisplay(result: result)
-                    : _LotteryEditor(
-                        result: result,
-                        onChanged: _saveResult,
-                      ),
+                child: switch (pageMode) {
+                  _PageMode.editor => _LotteryEditor(
+                      result: state.draft,
+                      onChanged: _updateDraft,
+                      onSave: _saveCurrentResult,
+                    ),
+                  _PageMode.display => _LotteryDisplay(result: state.draft),
+                  _PageMode.history => _LotteryHistory(
+                      records: state.records,
+                      onDelete: _deleteRecord,
+                      onDeleteAll: _deleteAllRecords,
+                    ),
+                },
               ),
             ],
           );
@@ -85,15 +118,67 @@ class _LotteryHomePageState extends State<LotteryHomePage> {
     );
   }
 
-  Future<void> _saveResult(LotteryResult result) async {
+  Future<void> _updateDraft(LotteryResult result) async {
     try {
-      await widget.repository.saveResult(result);
+      await widget.repository.updateDraft(result);
     } catch (error) {
+      _showError('下書きを保存できませんでした: $error');
+    }
+  }
+
+  Future<void> _saveCurrentResult() async {
+    try {
+      await widget.repository.saveCurrentResult();
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('保存できませんでした: $error')),
+        const SnackBar(content: Text('記録を保存しました')),
       );
+    } catch (error) {
+      _showError('記録を保存できませんでした: $error');
     }
+  }
+
+  Future<void> _deleteRecord(SavedLotteryRecord record) async {
+    try {
+      await widget.repository.deleteRecord(record.id);
+    } catch (error) {
+      _showError('記録を削除できませんでした: $error');
+    }
+  }
+
+  Future<void> _deleteAllRecords() async {
+    final confirmed = await showDialog<bool>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: const Text('保存履歴をすべて削除しますか？'),
+            content: const Text('削除した記録は元に戻せません。'),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context, false),
+                child: const Text('キャンセル'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(context, true),
+                child: const Text('すべて削除'),
+              ),
+            ],
+          ),
+        ) ??
+        false;
+    if (!confirmed) return;
+
+    try {
+      await widget.repository.deleteAllRecords();
+    } catch (error) {
+      _showError('保存履歴を削除できませんでした: $error');
+    }
+  }
+
+  void _showError(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message)),
+    );
   }
 }
 
@@ -116,7 +201,7 @@ class _SyncNotice extends StatelessWidget {
           const SizedBox(width: 12),
           const Expanded(
             child: Text(
-              'ローカルプレビューです。この端末内だけで更新され、'
+              'このブラウザに下書きと保存履歴を保存します。'
               'iPhone・iPad間の同期にはバックエンド設定が必要です。',
             ),
           ),
@@ -130,10 +215,12 @@ class _LotteryEditor extends StatelessWidget {
   const _LotteryEditor({
     required this.result,
     required this.onChanged,
+    required this.onSave,
   });
 
   final LotteryResult result;
   final ValueChanged<LotteryResult> onChanged;
+  final VoidCallback onSave;
 
   @override
   Widget build(BuildContext context) {
@@ -200,19 +287,49 @@ class _LotteryEditor extends StatelessWidget {
           },
         ),
         const SizedBox(height: 16),
-        DropdownButtonFormField<int>(
-          value: result.group,
-          decoration: const InputDecoration(labelText: '組'),
-          items: List.generate(200, (index) => index + 1)
-              .map((group) => DropdownMenuItem(
-                    value: group,
-                    child: Text('${group.toString().padLeft(2, '0')}組'),
+        DropdownButtonFormField<LotteryGroupMode>(
+          value: result.groupMode,
+          decoration: const InputDecoration(labelText: '組の指定方法'),
+          items: LotteryGroupMode.values
+              .map((mode) => DropdownMenuItem(
+                    value: mode,
+                    child: Text(mode.label),
                   ))
               .toList(),
-          onChanged: (group) {
-            if (group != null) onChanged(result.copyWith(group: group));
+          onChanged: (mode) {
+            if (mode == null) return;
+            onChanged(
+              result.copyWith(
+                groupMode: mode,
+                group: _groupValueForMode(result, mode),
+              ),
+            );
           },
         ),
+        if (result.groupMode != LotteryGroupMode.none) ...[
+          const SizedBox(height: 16),
+          DropdownButtonFormField<int>(
+            value: result.group,
+            decoration: InputDecoration(
+              labelText: result.groupMode == LotteryGroupMode.number
+                  ? '組 (宝くじの組番号)'
+                  : '組の下一桁',
+            ),
+            items: _groupOptions(result.groupMode)
+                .map((group) => DropdownMenuItem(
+                      value: group,
+                      child: Text(
+                        result.groupMode == LotteryGroupMode.number
+                            ? '${group.toString().padLeft(2, '0')}組'
+                            : '$group',
+                      ),
+                    ))
+                .toList(),
+            onChanged: (group) {
+              if (group != null) onChanged(result.copyWith(group: group));
+            },
+          ),
+        ],
         const SizedBox(height: 24),
         Text('当せん番号', style: Theme.of(context).textTheme.titleLarge),
         const SizedBox(height: 8),
@@ -238,8 +355,42 @@ class _LotteryEditor extends StatelessWidget {
               },
             ),
           ),
+        const SizedBox(height: 12),
+        FilledButton.icon(
+          onPressed: result.isComplete ? onSave : null,
+          icon: const Icon(Icons.save_outlined),
+          label: const Text('この結果を保存'),
+        ),
       ],
     );
+  }
+
+  static List<int> _groupOptions(LotteryGroupMode mode) {
+    return switch (mode) {
+      LotteryGroupMode.number => List.generate(200, (index) => index + 1),
+      LotteryGroupMode.lastDigit => List.generate(10, (index) => index),
+      LotteryGroupMode.none => const [],
+    };
+  }
+
+  static int _groupValueForMode(
+    LotteryResult result,
+    LotteryGroupMode newMode,
+  ) {
+    return switch (newMode) {
+      LotteryGroupMode.number => switch (result.groupMode) {
+          LotteryGroupMode.number => result.group,
+          LotteryGroupMode.lastDigit =>
+            result.group == 0 ? 10 : result.group,
+          LotteryGroupMode.none => 1,
+        },
+      LotteryGroupMode.lastDigit => switch (result.groupMode) {
+          LotteryGroupMode.number => result.group % 10,
+          LotteryGroupMode.lastDigit => result.group,
+          LotteryGroupMode.none => 0,
+        },
+      LotteryGroupMode.none => 0,
+    };
   }
 }
 
@@ -261,7 +412,7 @@ class _LotteryDisplay extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
-                  '${result.group.toString().padLeft(2, '0')}組  ${result.rank.label}',
+                  '${result.groupLabel}  ${result.rank.label}',
                   textAlign: TextAlign.center,
                   style: Theme.of(context).textTheme.headlineMedium,
                 ),
@@ -291,5 +442,93 @@ class _LotteryDisplay extends StatelessWidget {
         ),
       ),
     );
+  }
+}
+
+class _LotteryHistory extends StatelessWidget {
+  const _LotteryHistory({
+    required this.records,
+    required this.onDelete,
+    required this.onDeleteAll,
+  });
+
+  final List<SavedLotteryRecord> records;
+  final ValueChanged<SavedLotteryRecord> onDelete;
+  final VoidCallback onDeleteAll;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  '保存履歴 (${records.length})',
+                  style: Theme.of(context).textTheme.headlineSmall,
+                ),
+              ),
+              if (records.isNotEmpty)
+                TextButton.icon(
+                  onPressed: onDeleteAll,
+                  icon: const Icon(Icons.delete_sweep_outlined),
+                  label: const Text('すべて削除'),
+                ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: records.isEmpty
+              ? const Center(child: Text('保存した記録はありません'))
+              : ListView.builder(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+                  itemCount: records.length,
+                  itemBuilder: (context, index) => _SavedRecordTile(
+                    record: records[index],
+                    onDelete: () => onDelete(records[index]),
+                  ),
+                ),
+        ),
+      ],
+    );
+  }
+}
+
+class _SavedRecordTile extends StatelessWidget {
+  const _SavedRecordTile({
+    required this.record,
+    required this.onDelete,
+  });
+
+  final SavedLotteryRecord record;
+  final VoidCallback onDelete;
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      child: ListTile(
+        title: Text('${record.result.groupLabel}  ${record.result.rank.label}'),
+        subtitle: Text(
+          '${record.result.numbers.join(' ・ ')}'
+          '  /  下${record.result.trailingDigits}桁'
+          '\n${_formatDate(record.savedAt)}',
+        ),
+        isThreeLine: true,
+        trailing: IconButton(
+          tooltip: 'この記録を削除',
+          onPressed: onDelete,
+          icon: const Icon(Icons.delete_outline),
+        ),
+      ),
+    );
+  }
+
+  static String _formatDate(DateTime dateTime) {
+    final local = dateTime.toLocal();
+    String twoDigits(int value) => value.toString().padLeft(2, '0');
+    return '${local.year}/${twoDigits(local.month)}/${twoDigits(local.day)} '
+        '${twoDigits(local.hour)}:${twoDigits(local.minute)}';
   }
 }

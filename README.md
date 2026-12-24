@@ -5,17 +5,15 @@ wide screens it opens in display mode; use the top-right button to switch
 between editing and display.
 
 The editor supports ranks 1等 through 6等 and 特別賞, 1–10 numbers, trailing
-digits of 1, 2, 3, 4, or 6 (5 is intentionally unavailable), and groups 01–200.
+digits of 1, 2, 3, 4, or 6 (5 is intentionally unavailable), and lottery ticket
+groups 01–200, only the group's final digit (0–9), or no group.
 
 ## Device synchronization
 
-The repository is newly initialized and contains no existing backend or
-service configuration. The app currently runs in a clearly labeled local
-preview: changes appear in the display on that same app instance only. It does
-not synchronize between an iPhone and iPad. To enable cross-device live
-updates, configure a shared backend and provide a production implementation of
-`LotteryResultRepository` that streams changes from the server and persists
-edits there.
+Drafts and saved history are persisted in the current browser. The history
+screen lists all saved results and lets you delete one record or clear the
+history. This browser-local preview does not synchronize between an iPhone and
+iPad; cross-device live updates still require a configured shared backend.
 
 ## Run
 

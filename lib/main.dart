@@ -4,11 +4,11 @@ import 'data/local_preview_lottery_repository.dart';
 import 'data/lottery_result_repository.dart';
 import 'screens/lottery_home_page.dart';
 
-void main() {
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  final repository = await LocalPreviewLotteryRepository.create();
   runApp(
-    LotteryApp(
-      repository: LocalPreviewLotteryRepository(),
-    ),
+    LotteryApp(repository: repository),
   );
 }
 
