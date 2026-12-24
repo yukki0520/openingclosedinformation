@@ -1,0 +1,9 @@
+{
+  "name": "宝くじ 当せん番号",
+  "short_name": "当せん番号",
+  "start_url": ".",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#176b55",
+  "description": "宝くじの当せん番号を編集・表示します。"
+}
